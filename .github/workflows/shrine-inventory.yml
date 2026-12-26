@@ -1,0 +1,44 @@
+name: Shrine inventory
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Count tracked files and check Python syntax without importing modules
+        shell: python
+        run: |
+          import os, subprocess
+          from pathlib import Path
+
+          files = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+          counts = {".md": 0, ".mdx": 0, ".py": 0}
+          errors = []
+          for raw in filter(None, files):
+              path = Path(os.fsdecode(raw))
+              ext = path.suffix.lower()
+              if ext not in counts or path.is_symlink() or not path.is_file():
+                  continue
+              counts[ext] += 1
+              if ext == ".py":
+                  try:
+                      compile(path.read_bytes(), str(path), "exec")
+                  except (SyntaxError, ValueError) as exc:
+                      errors.append(str(exc))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as report:
+              print("## Shrine inventory", file=report)
+              for ext, total in counts.items():
+                  print(f"- {ext} files: {total}", file=report)
+              print(f"- Syntax failures: {len(errors)}", file=report)
+          for error in errors:
+              print("Python syntax error:", ascii(error))
+          raise SystemExit(bool(errors))
